@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+:root {
+  --background: #ffffff;
+  --foreground: #1a1b23;
+  --card: #ffffff;
+  --card-foreground: #1a1b23;
+  --popover: #ffffff;
+  --popover-foreground: #1a1b23;
+  --primary: #0037b0;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f7ff;
+  --secondary-foreground: #1a1b23;
+  --muted: #eaf0ff;
+  --muted-foreground: #434655;
+  --accent: #dce1ff;
+  --accent-foreground: #1d2c63;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #d5ddf0;
+  --input: #d5ddf0;
+  --ring: #0037b0;
+  --radius: 0.5rem;
+}
+
+@theme inline {
+  --font-display: var(--font-mona-sans), "Mona Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-commissioner), "Commissioner", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-source-code-pro), "Source Code Pro", ui-monospace, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-bg-page: #ffffff;
+  --color-bg-surface: #f4f7ff;
+  --color-bg-subtle: #eaf0ff;
+  --color-bg-pill: #dce1ff;
+  --color-bg-soft-blue: #e2e9fc;
+  --color-border-subtle: #d5ddf0;
+  --color-primary-hover: #002c8f;
+  --color-navy: #1d2c63;
+  --color-text-primary: #1a1b23;
+  --color-text-muted: #434655;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-commissioner), "Commissioner", ui-sans-serif, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-heading {
+    font-family: var(--font-mona-sans), "Mona Sans", ui-sans-serif, system-ui, sans-serif;
+  }
+}
