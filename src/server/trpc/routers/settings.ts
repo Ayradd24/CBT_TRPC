@@ -37,9 +37,9 @@ export const settingsRouter = createTRPCRouter({
         input.brandName.replace(/[^A-Za-z0-9]/g, "").slice(0, 1).toUpperCase() ||
         "N";
 
-      let updated;
+      let targetId: number;
       if (existing) {
-        [updated] = await ctx.db
+        await ctx.db
           .update(appSettings)
           .set({
             brandName: input.brandName,
@@ -48,10 +48,10 @@ export const settingsRouter = createTRPCRouter({
             updatedById: ctx.user.id,
             updatedAt: new Date(),
           })
-          .where(eq(appSettings.id, existing.id))
-          .returning();
+          .where(eq(appSettings.id, existing.id));
+        targetId = existing.id;
       } else {
-        [updated] = await ctx.db
+        const [inserted] = await ctx.db
           .insert(appSettings)
           .values({
             brandName: input.brandName,
@@ -59,8 +59,15 @@ export const settingsRouter = createTRPCRouter({
             logoImageUrl: input.logoImageUrl,
             updatedById: ctx.user.id,
           })
-          .returning();
+          .$returningId();
+        targetId = inserted.id;
       }
+
+      const [updated] = await ctx.db
+        .select()
+        .from(appSettings)
+        .where(eq(appSettings.id, targetId))
+        .limit(1);
 
       await recordAuditLog(ctx.db, {
         actor: ctx.user,

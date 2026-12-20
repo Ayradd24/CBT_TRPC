@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["exceljs", "ioredis"],
+  serverExternalPackages: ["mysql2", "exceljs", "ioredis"],
 };
 
 export default nextConfig;

@@ -1,192 +1,162 @@
-import fs from "node:fs";
-import path from "node:path";
-import type {
-  DatabaseSync as SqliteDatabaseSync,
-  SQLInputValue,
-} from "node:sqlite";
-import { drizzle, type SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy";
+import mysql, { type Pool, type RowDataPacket } from "mysql2/promise";
+import { drizzle, type MySql2Database } from "drizzle-orm/mysql2";
 import * as schema from "./schema";
 
-export type AppDb = SqliteRemoteDatabase<typeof schema>;
+export type AppDb = MySql2Database<typeof schema>;
+
+interface MariaDbConfig {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database: string;
+  connectionKey: string;
+}
+
+const DEFAULT_DATABASE_URL = "mysql://root@127.0.0.1:3306/myapp_quiz";
 
 const globalForDb = globalThis as unknown as {
-  __sqliteClient?: SqliteDatabaseSync;
-  __sqlitePath?: string;
+  __mysqlPool?: Pool;
+  __mysqlConfigKey?: string;
   __appDb?: AppDb;
   __bootstrapPromise?: Promise<void>;
   __schemaVersion?: string;
 };
 
-function getSqliteModule(): typeof import("node:sqlite") {
-  const mod = process.getBuiltinModule("node:sqlite") as
-    | typeof import("node:sqlite")
-    | undefined;
-  if (!mod || typeof mod.DatabaseSync !== "function") {
+function parseDatabaseConfig(): MariaDbConfig {
+  const rawUrl = (process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL).trim();
+
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
     throw new Error(
-      "Modul bawaan 'node:sqlite' tidak tersedia. Gunakan Node.js >= 22.13 (atau jalankan dengan NODE_OPTIONS='--experimental-sqlite' di Termux)."
+      `DATABASE_URL tidak valid (${rawUrl}). Gunakan format mysql://user:pass@host:port/database`
     );
   }
-  return mod;
+
+  if (parsed.protocol !== "mysql:" && parsed.protocol !== "mariadb:") {
+    throw new Error(
+      `Protokol DATABASE_URL harus mysql:// atau mariadb:// (ditemukan ${parsed.protocol}).`
+    );
+  }
+
+  const host = parsed.hostname || "127.0.0.1";
+  const port = parsed.port ? Number(parsed.port) : 3306;
+  const user = parsed.username ? decodeURIComponent(parsed.username) : "root";
+  const password = parsed.password ? decodeURIComponent(parsed.password) : "";
+  const database =
+    parsed.pathname.replace(/^\/+/, "").trim() || "myapp_quiz";
+
+  if (!/^[a-zA-Z0-9_$-]+$/.test(database)) {
+    throw new Error(
+      `Nama database MariaDB tidak valid: "${database}". Gunakan huruf, angka, atau underscore.`
+    );
+  }
+
+  return {
+    host,
+    port: Number.isFinite(port) && port > 0 ? port : 3306,
+    user,
+    password,
+    database,
+    connectionKey: `${user}@${host}:${port}/${database}`,
+  };
 }
 
-function resolveSqlitePath(): string {
-  const rawUrl = (process.env.DATABASE_URL ?? "sqlite://.data/quiz.db").trim();
-  if (rawUrl === ":memory:") {
-    return ":memory:";
-  }
-
-  let cleaned = rawUrl;
-  if (cleaned.startsWith("sqlite://")) {
-    cleaned = cleaned.slice("sqlite://".length);
-  } else if (cleaned.startsWith("file:")) {
-    cleaned = cleaned.slice("file:".length);
-  }
-
-  cleaned = cleaned.replace(/^\.[\\/]/, "");
-  if (!cleaned) {
-    cleaned = path.join(".data", "quiz.db");
-  } else if (
-    !path.isAbsolute(cleaned) &&
-    !cleaned.startsWith(".data") &&
-    !cleaned.includes("/") &&
-    !cleaned.includes("\\")
-  ) {
-    cleaned = path.join(".data", cleaned);
-  }
-
-  const resolved = path.isAbsolute(cleaned)
-    ? cleaned
-    : path.join(/*turbopackIgnore: true*/ process.cwd(), cleaned);
-
-  fs.mkdirSync(path.dirname(resolved), { recursive: true });
-  return resolved;
+function getPoolSize(): number {
+  const raw = Number(process.env.DB_POOL_SIZE ?? "25");
+  if (!Number.isFinite(raw) || raw < 2) return 25;
+  return Math.min(Math.floor(raw), 100);
 }
 
-function normalizeSqlParam(value: unknown): SQLInputValue {
-  if (value === undefined || value === null) return null;
-  if (typeof value === "boolean") return value ? 1 : 0;
-  if (value instanceof Date) return value.getTime();
+/**
+ * Ensures the target MariaDB database exists before opening the pooled client.
+ */
+export async function ensureDatabaseExists(): Promise<string> {
+  const cfg = parseDatabaseConfig();
+  const conn = await mysql.createConnection({
+    host: cfg.host,
+    port: cfg.port,
+    user: cfg.user,
+    password: cfg.password,
+    connectTimeout: 8000,
+    timezone: "Z",
+  });
+  try {
+    await conn.query(
+      `CREATE DATABASE IF NOT EXISTS \`${cfg.database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+    );
+  } finally {
+    await conn.end();
+  }
+  return cfg.database;
+}
+
+function openMariaDbPool(): Pool {
+  const cfg = parseDatabaseConfig();
   if (
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "bigint" ||
-    value instanceof Uint8Array
+    globalForDb.__mysqlPool &&
+    globalForDb.__mysqlConfigKey === cfg.connectionKey
   ) {
-    return value;
-  }
-  return JSON.stringify(value);
-}
-
-function openSqliteClient(): SqliteDatabaseSync {
-  const targetPath = resolveSqlitePath();
-  if (globalForDb.__sqliteClient && globalForDb.__sqlitePath === targetPath) {
-    return globalForDb.__sqliteClient;
+    return globalForDb.__mysqlPool;
   }
 
-  if (globalForDb.__sqliteClient) {
-    try {
-      globalForDb.__sqliteClient.close();
-    } catch {
-      // ignore close failure on reload
-    }
+  if (globalForDb.__mysqlPool) {
+    void globalForDb.__mysqlPool.end().catch(() => undefined);
   }
 
-  const { DatabaseSync } = getSqliteModule();
-  const sqlite = new DatabaseSync(targetPath);
+  const pool = mysql.createPool({
+    host: cfg.host,
+    port: cfg.port,
+    user: cfg.user,
+    password: cfg.password,
+    database: cfg.database,
+    waitForConnections: true,
+    connectionLimit: getPoolSize(),
+    queueLimit: 0,
+    enableKeepAlive: true,
+    keepAliveInitialDelay: 10_000,
+    connectTimeout: 8000,
+    timezone: "Z",
+    multipleStatements: false,
+  });
 
-  // Tuned for minimal RAM (<15 MB) + WAL concurrent reads on Termux/Android & Windows
-  sqlite.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA synchronous = NORMAL;
-    PRAGMA foreign_keys = ON;
-    PRAGMA busy_timeout = 5000;
-    PRAGMA cache_size = -4000;
-    PRAGMA temp_store = MEMORY;
-  `);
+  // Align MariaDB session timezone to UTC so CURRENT_TIMESTAMP(3) matches Drizzle's UTC Date mapping
+  pool.on("connection", (conn) => {
+    conn.query("SET time_zone = '+00:00'");
+  });
 
-  globalForDb.__sqliteClient = sqlite;
-  globalForDb.__sqlitePath = targetPath;
+  globalForDb.__mysqlPool = pool;
+  globalForDb.__mysqlConfigKey = cfg.connectionKey;
   globalForDb.__appDb = undefined;
-  return sqlite;
+  return pool;
 }
 
-export function getSqliteFilePath(): string {
-  openSqliteClient();
-  return globalForDb.__sqlitePath ?? resolveSqlitePath();
+export function getMariaDbConfig(): MariaDbConfig {
+  return parseDatabaseConfig();
 }
 
 export async function queryRawSql<T extends Record<string, unknown>>(
   sqlText: string
 ): Promise<T[]> {
-  const sqlite = openSqliteClient();
-  const stmt = sqlite.prepare(sqlText);
-  return stmt.all() as unknown as T[];
+  const pool = openMariaDbPool();
+  const [rows] = await pool.query<RowDataPacket[]>(sqlText);
+  return rows as unknown as T[];
 }
 
 export async function runRawSchemaSql(sqlText: string): Promise<void> {
-  const sqlite = openSqliteClient();
-  sqlite.exec(sqlText);
+  const pool = openMariaDbPool();
+  await pool.query(sqlText);
 }
 
 export function getDb(): AppDb {
-  const sqlite = openSqliteClient();
+  const pool = openMariaDbPool();
   if (globalForDb.__appDb) {
     return globalForDb.__appDb;
   }
 
-  const db = drizzle(
-    async (sqlText, params, method) => {
-      const stmt = sqlite.prepare(sqlText);
-      const cleanParams = (params ?? []).map(normalizeSqlParam);
-
-      if (method === "run") {
-        stmt.run(...cleanParams);
-        return { rows: [] };
-      }
-
-      if (typeof stmt.setReturnArrays === "function") {
-        stmt.setReturnArrays(true);
-        if (method === "get") {
-          const row = stmt.get(...cleanParams) as unknown as
-            | unknown[]
-            | undefined;
-          return { rows: row as unknown as unknown[] };
-        }
-        const rows = stmt.all(...cleanParams) as unknown as unknown[][];
-        return { rows };
-      }
-
-      if (method === "get") {
-        const objRow = stmt.get(...cleanParams) as
-          | Record<string, unknown>
-          | undefined;
-        return {
-          rows: (objRow ? Object.values(objRow) : undefined) as unknown as unknown[],
-        };
-      }
-
-      const objRows = stmt.all(...cleanParams) as Array<
-        Record<string, unknown>
-      >;
-      return {
-        rows: objRows.map((r) => Object.values(r)),
-      };
-    },
-    { schema }
-  );
-
-  // Serialize async transactions on single DatabaseSync handle so concurrent requests never overlap BEGIN
-  const origTransaction = db.transaction.bind(db);
-  let txQueue: Promise<unknown> = Promise.resolve();
-  db.transaction = ((fn, config) => {
-    const nextRun = txQueue.then(() => origTransaction(fn, config));
-    txQueue = nextRun.then(
-      () => undefined,
-      () => undefined
-    );
-    return nextRun;
-  }) as typeof db.transaction;
-
+  const db = drizzle(pool, { schema, mode: "default" });
   globalForDb.__appDb = db;
   return db;
 }
@@ -194,6 +164,12 @@ export function getDb(): AppDb {
 export async function resetBootstrapForTest(): Promise<void> {
   globalForDb.__bootstrapPromise = undefined;
   globalForDb.__schemaVersion = undefined;
+  if (globalForDb.__mysqlPool) {
+    await globalForDb.__mysqlPool.end().catch(() => undefined);
+    globalForDb.__mysqlPool = undefined;
+    globalForDb.__mysqlConfigKey = undefined;
+    globalForDb.__appDb = undefined;
+  }
 }
 
 export function getBootstrapCache() {

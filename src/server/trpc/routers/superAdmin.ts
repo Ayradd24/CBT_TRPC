@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import bcrypt from "bcryptjs";
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import {
   attemptActionSchema,
@@ -274,7 +274,7 @@ export const superAdminRouter = createTRPCRouter({
 
       const passwordHash = await bcrypt.hash(input.password, 10);
 
-      const [created] = await ctx.db
+      const [inserted] = await ctx.db
         .insert(users)
         .values({
           name: input.name,
@@ -284,7 +284,13 @@ export const superAdminRouter = createTRPCRouter({
           isActive: true,
           institution: input.institution,
         })
-        .returning(PUBLIC_USER_COLUMNS);
+        .$returningId();
+
+      const [created] = await ctx.db
+        .select(PUBLIC_USER_COLUMNS)
+        .from(users)
+        .where(eq(users.id, inserted.id))
+        .limit(1);
 
       await recordAuditLog(ctx.db, {
         actor: ctx.user,
@@ -350,10 +356,19 @@ export const superAdminRouter = createTRPCRouter({
       }
 
       if (toInsert.length > 0) {
-        const inserted = await ctx.db
+        const insertedIds = await ctx.db
           .insert(users)
           .values(toInsert)
-          .returning(PUBLIC_USER_COLUMNS);
+          .$returningId();
+        const ids = insertedIds.map((item) => item.id);
+        const inserted =
+          ids.length > 0
+            ? await ctx.db
+                .select(PUBLIC_USER_COLUMNS)
+                .from(users)
+                .where(inArray(users.id, ids))
+                .orderBy(asc(users.id))
+            : [];
         createdUsers.push(...inserted);
       }
 
@@ -428,7 +443,7 @@ export const superAdminRouter = createTRPCRouter({
         });
       }
 
-      const [updated] = await ctx.db
+      await ctx.db
         .update(users)
         .set({
           name: input.name,
@@ -437,8 +452,13 @@ export const superAdminRouter = createTRPCRouter({
           institution: input.institution,
           updatedAt: new Date(),
         })
+        .where(eq(users.id, input.userId));
+
+      const [updated] = await ctx.db
+        .select(PUBLIC_USER_COLUMNS)
+        .from(users)
         .where(eq(users.id, input.userId))
-        .returning(PUBLIC_USER_COLUMNS);
+        .limit(1);
 
       await recordAuditLog(ctx.db, {
         actor: ctx.user,
@@ -494,14 +514,19 @@ export const superAdminRouter = createTRPCRouter({
         }
       }
 
-      const [updated] = await ctx.db
+      await ctx.db
         .update(users)
         .set({
           isActive: input.isActive,
           updatedAt: new Date(),
         })
+        .where(eq(users.id, input.userId));
+
+      const [updated] = await ctx.db
+        .select(PUBLIC_USER_COLUMNS)
+        .from(users)
         .where(eq(users.id, input.userId))
-        .returning(PUBLIC_USER_COLUMNS);
+        .limit(1);
 
       await recordAuditLog(ctx.db, {
         actor: ctx.user,

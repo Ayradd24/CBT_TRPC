@@ -107,7 +107,7 @@ export const adminClassRouter = createTRPCRouter({
         });
       }
 
-      const [created] = await ctx.db
+      const [insertedClass] = await ctx.db
         .insert(classes)
         .values({
           code: normalizedCode,
@@ -119,7 +119,13 @@ export const adminClassRouter = createTRPCRouter({
           status: input.initialStatus,
           createdById: ctx.user.id,
         })
-        .returning();
+        .$returningId();
+
+      const [created] = await ctx.db
+        .select()
+        .from(classes)
+        .where(eq(classes.id, insertedClass.id))
+        .limit(1);
 
       if (input.initialPackageId) {
         const [pkg] = await ctx.db
@@ -229,7 +235,7 @@ export const adminClassRouter = createTRPCRouter({
             ? "terjadwal"
             : "selesai";
 
-      const [created] = await ctx.db
+      const [insertedAssignment] = await ctx.db
         .insert(classAssignments)
         .values({
           classId: input.classId,
@@ -243,7 +249,13 @@ export const adminClassRouter = createTRPCRouter({
           shuffleOptions: input.shuffleOptions,
           showScoreImmediately: input.showScoreImmediately,
         })
-        .returning();
+        .$returningId();
+
+      const [created] = await ctx.db
+        .select()
+        .from(classAssignments)
+        .where(eq(classAssignments.id, insertedAssignment.id))
+        .limit(1);
 
       if (computedStatus === "berlangsung") {
         await ctx.db

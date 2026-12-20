@@ -97,7 +97,7 @@ export const authRouter = createTRPCRouter({
       }
 
       const passwordHash = await bcrypt.hash(input.password, 10);
-      const [created] = await ctx.db
+      const [inserted] = await ctx.db
         .insert(users)
         .values({
           name: input.name.trim(),
@@ -106,13 +106,19 @@ export const authRouter = createTRPCRouter({
           role: "peserta",
           institution: input.institution.trim(),
         })
-        .returning({
+        .$returningId();
+
+      const [created] = await ctx.db
+        .select({
           id: users.id,
           name: users.name,
           username: users.username,
           role: users.role,
           institution: users.institution,
-        });
+        })
+        .from(users)
+        .where(eq(users.id, inserted.id))
+        .limit(1);
 
       await setSessionCookie({ userId: created.id, role: "peserta" }, true);
       return { user: created };

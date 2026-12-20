@@ -224,8 +224,8 @@ export const participantClassRouter = createTRPCRouter({
 
       await ctx.db
         .insert(classMembers)
-        .values({ classId: cls.id, userId: ctx.user.id })
-        .onConflictDoNothing();
+        .ignore()
+        .values({ classId: cls.id, userId: ctx.user.id });
 
       return { classId: cls.id, className: cls.name, alreadyJoined: false };
     }),

@@ -1,15 +1,16 @@
 import { defineConfig } from "drizzle-kit";
 
-const rawUrl = process.env.DATABASE_URL ?? "sqlite://.data/quiz.db";
-const sqliteFile = rawUrl.startsWith("sqlite://")
-  ? `./${rawUrl.slice("sqlite://".length).replace(/^\.[\\/]/, "")}`
-  : rawUrl;
+try {
+  process.loadEnvFile?.(".env.local");
+} catch {
+  // ignore when .env.local does not exist
+}
 
 export default defineConfig({
   schema: "./src/server/db/schema.ts",
   out: "./drizzle",
-  dialect: "sqlite",
+  dialect: "mysql",
   dbCredentials: {
-    url: sqliteFile,
+    url: process.env.DATABASE_URL ?? "mysql://root@127.0.0.1:3306/myapp_quiz",
   },
 });

@@ -1,324 +1,348 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
+  customType,
+  datetime,
   index,
-  integer,
-  sqliteTable,
+  int,
+  mediumtext,
+  mysqlTable,
   text,
   uniqueIndex,
-} from "drizzle-orm/sqlite-core";
+  varchar,
+} from "drizzle-orm/mysql-core";
 
 export interface QuestionOption {
   key: string;
   label: string;
 }
 
-const nowMsDefault = sql`(CAST(strftime('%s', 'now') AS INTEGER) * 1000)`;
+/**
+ * Handles JSON columns uniformly across MariaDB versions (where drivers may
+ * return a JSON string or an already-parsed object/array).
+ */
+function mariadbJson<T>(name: string) {
+  return customType<{ data: T; driverData: string | T }>({
+    dataType() {
+      return "json";
+    },
+    toDriver(value: T): string {
+      return JSON.stringify(value);
+    },
+    fromDriver(value: string | T): T {
+      if (typeof value === "string") {
+        return JSON.parse(value) as T;
+      }
+      return value;
+    },
+  })(name);
+}
 
-export const users = sqliteTable(
+export const users = mysqlTable(
   "users",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    name: text("name").notNull(),
-    username: text("username").notNull(),
-    passwordHash: text("password_hash").notNull(),
-    role: text("role")
+    id: int("id").autoincrement().primaryKey(),
+    name: varchar("name", { length: 191 }).notNull(),
+    username: varchar("username", { length: 120 }).notNull(),
+    passwordHash: varchar("password_hash", { length: 255 }).notNull(),
+    role: varchar("role", { length: 32 })
       .$type<"super_admin" | "admin" | "peserta">()
       .notNull()
       .default("peserta"),
-    isActive: integer("is_active", { mode: "boolean" })
+    isActive: boolean("is_active").notNull().default(true),
+    institution: varchar("institution", { length: 191 }).notNull().default(""),
+    createdAt: datetime("created_at", { mode: "date", fsp: 3 })
       .notNull()
-      .default(true),
-    institution: text("institution").notNull().default(""),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .notNull()
-      .default(nowMsDefault)
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    updatedAt: datetime("updated_at", { mode: "date", fsp: 3 })
       .notNull()
-      .default(nowMsDefault)
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
   },
-  (table) => [uniqueIndex("users_username_idx").on(table.username)]
+  (t) => [uniqueIndex("users_username_idx").on(t.username)]
 );
 
-export const classes = sqliteTable(
+export const classes = mysqlTable(
   "classes",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    code: text("code").notNull(),
-    name: text("name").notNull(),
-    category: text("category").notNull().default("SMA / Olimpiade"),
-    supervisorName: text("supervisor_name").notNull().default("Admin"),
-    description: text("description").notNull().default(""),
-    maxParticipants: integer("max_participants").notNull().default(60),
-    status: text("status")
+    id: int("id").autoincrement().primaryKey(),
+    code: varchar("code", { length: 32 }).notNull(),
+    name: varchar("name", { length: 191 }).notNull(),
+    category: varchar("category", { length: 120 })
+      .notNull()
+      .default("SMA / Olimpiade"),
+    supervisorName: varchar("supervisor_name", { length: 191 })
+      .notNull()
+      .default("Admin"),
+    description: text("description")
+      .notNull()
+      .$defaultFn(() => ""),
+    maxParticipants: int("max_participants").notNull().default(60),
+    status: varchar("status", { length: 32 })
       .$type<"aktif" | "terjadwal" | "selesai">()
       .notNull()
       .default("terjadwal"),
-    createdById: integer("created_by_id").references(() => users.id, {
+    createdById: int("created_by_id").references(() => users.id, {
       onDelete: "set null",
     }),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
+    createdAt: datetime("created_at", { mode: "date", fsp: 3 })
       .notNull()
-      .default(nowMsDefault)
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    updatedAt: datetime("updated_at", { mode: "date", fsp: 3 })
       .notNull()
-      .default(nowMsDefault)
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
   },
-  (table) => [
-    uniqueIndex("classes_code_idx").on(table.code),
-    index("classes_status_idx").on(table.status),
+  (t) => [
+    uniqueIndex("classes_code_idx").on(t.code),
+    index("classes_status_idx").on(t.status),
   ]
 );
 
-export const classMembers = sqliteTable(
+export const classMembers = mysqlTable(
   "class_members",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    classId: integer("class_id")
+    id: int("id").autoincrement().primaryKey(),
+    classId: int("class_id")
       .notNull()
       .references(() => classes.id, { onDelete: "cascade" }),
-    userId: integer("user_id")
+    userId: int("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    joinedAt: integer("joined_at", { mode: "timestamp_ms" })
+    joinedAt: datetime("joined_at", { mode: "date", fsp: 3 })
       .notNull()
-      .default(nowMsDefault)
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
   },
-  (table) => [
-    uniqueIndex("class_members_unique_idx").on(table.classId, table.userId),
-    index("class_members_user_idx").on(table.userId),
+  (t) => [
+    uniqueIndex("class_members_unique_idx").on(t.classId, t.userId),
+    index("class_members_user_idx").on(t.userId),
   ]
 );
 
-export const questionPackages = sqliteTable(
+export const questionPackages = mysqlTable(
   "question_packages",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    title: text("title").notNull(),
-    subject: text("subject").notNull().default("Matematika"),
-    status: text("status").$type<"siap" | "draf">().notNull().default("siap"),
-    defaultDurationMinutes: integer("default_duration_minutes")
+    id: int("id").autoincrement().primaryKey(),
+    title: varchar("title", { length: 191 }).notNull(),
+    subject: varchar("subject", { length: 120 })
+      .notNull()
+      .default("Matematika"),
+    status: varchar("status", { length: 32 })
+      .$type<"siap" | "draf">()
+      .notNull()
+      .default("siap"),
+    defaultDurationMinutes: int("default_duration_minutes")
       .notNull()
       .default(90),
-    passingScore: integer("passing_score").notNull().default(75),
-    instructions: text("instructions").notNull().default(""),
-    shuffleQuestionsDefault: integer("shuffle_questions_default", {
-      mode: "boolean",
-    })
+    passingScore: int("passing_score").notNull().default(75),
+    instructions: text("instructions")
+      .notNull()
+      .$defaultFn(() => ""),
+    shuffleQuestionsDefault: boolean("shuffle_questions_default")
       .notNull()
       .default(true),
-    createdById: integer("created_by_id").references(() => users.id, {
+    createdById: int("created_by_id").references(() => users.id, {
       onDelete: "set null",
     }),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
+    createdAt: datetime("created_at", { mode: "date", fsp: 3 })
       .notNull()
-      .default(nowMsDefault)
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    updatedAt: datetime("updated_at", { mode: "date", fsp: 3 })
       .notNull()
-      .default(nowMsDefault)
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
   },
-  (table) => [index("question_packages_status_idx").on(table.status)]
+  (t) => [index("question_packages_status_idx").on(t.status)]
 );
 
-export const questions = sqliteTable(
+export const questions = mysqlTable(
   "questions",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    packageId: integer("package_id")
+    id: int("id").autoincrement().primaryKey(),
+    packageId: int("package_id")
       .notNull()
       .references(() => questionPackages.id, { onDelete: "cascade" }),
-    orderNo: integer("order_no").notNull().default(1),
-    type: text("type")
+    orderNo: int("order_no").notNull().default(1),
+    type: varchar("type", { length: 32 })
       .$type<"multiple_choice" | "true_false" | "short_answer">()
       .notNull()
       .default("multiple_choice"),
-    difficulty: text("difficulty")
+    difficulty: varchar("difficulty", { length: 32 })
       .$type<"mudah" | "sedang" | "sulit">()
       .notNull()
       .default("sedang"),
-    pointsX10: integer("points_x10").notNull().default(25),
+    pointsX10: int("points_x10").notNull().default(25),
     prompt: text("prompt").notNull(),
-    optionsJson: text("options_json", { mode: "json" })
-      .$type<QuestionOption[]>()
+    optionsJson: mariadbJson<QuestionOption[]>("options_json")
       .notNull()
-      .default([])
       .$defaultFn(() => []),
-    correctKey: text("correct_key").notNull(),
-    explanation: text("explanation").notNull().default(""),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
+    correctKey: varchar("correct_key", { length: 255 }).notNull(),
+    explanation: text("explanation")
       .notNull()
-      .default(nowMsDefault)
+      .$defaultFn(() => ""),
+    createdAt: datetime("created_at", { mode: "date", fsp: 3 })
+      .notNull()
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
   },
-  (table) => [
-    index("questions_package_order_idx").on(table.packageId, table.orderNo),
-  ]
+  (t) => [index("questions_package_order_idx").on(t.packageId, t.orderNo)]
 );
 
-export const classAssignments = sqliteTable(
+export const classAssignments = mysqlTable(
   "class_assignments",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    classId: integer("class_id")
+    id: int("id").autoincrement().primaryKey(),
+    classId: int("class_id")
       .notNull()
       .references(() => classes.id, { onDelete: "cascade" }),
-    packageId: integer("package_id")
+    packageId: int("package_id")
       .notNull()
       .references(() => questionPackages.id, { onDelete: "cascade" }),
-    status: text("status")
-      .$type<"berlangsung" | "terjadwal" | "selesai">()
+    status: varchar("status", { length: 32 })
+      .$type<"terjadwal" | "berlangsung" | "selesai">()
       .notNull()
       .default("terjadwal"),
-    startsAt: integer("starts_at", { mode: "timestamp_ms" }).notNull(),
-    endsAt: integer("ends_at", { mode: "timestamp_ms" }).notNull(),
-    durationMinutes: integer("duration_minutes").notNull().default(90),
-    passingScore: integer("passing_score").notNull().default(75),
-    shuffleQuestions: integer("shuffle_questions", { mode: "boolean" })
-      .notNull()
-      .default(true),
-    shuffleOptions: integer("shuffle_options", { mode: "boolean" })
-      .notNull()
-      .default(true),
-    showScoreImmediately: integer("show_score_immediately", { mode: "boolean" })
+    startsAt: datetime("starts_at", { mode: "date", fsp: 3 }).notNull(),
+    endsAt: datetime("ends_at", { mode: "date", fsp: 3 }).notNull(),
+    durationMinutes: int("duration_minutes").notNull().default(90),
+    passingScore: int("passing_score").notNull().default(75),
+    shuffleQuestions: boolean("shuffle_questions").notNull().default(true),
+    shuffleOptions: boolean("shuffle_options").notNull().default(true),
+    showScoreImmediately: boolean("show_score_immediately")
       .notNull()
       .default(false),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
+    createdAt: datetime("created_at", { mode: "date", fsp: 3 })
       .notNull()
-      .default(nowMsDefault)
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    updatedAt: datetime("updated_at", { mode: "date", fsp: 3 })
       .notNull()
-      .default(nowMsDefault)
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
   },
-  (table) => [
-    index("class_assignments_class_status_idx").on(table.classId, table.status),
-    index("class_assignments_package_idx").on(table.packageId),
+  (t) => [
+    index("class_assignments_class_status_idx").on(t.classId, t.status),
+    index("class_assignments_package_idx").on(t.packageId),
   ]
 );
 
-export const examAttempts = sqliteTable(
+export const examAttempts = mysqlTable(
   "exam_attempts",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    assignmentId: integer("assignment_id")
+    id: int("id").autoincrement().primaryKey(),
+    assignmentId: int("assignment_id")
       .notNull()
       .references(() => classAssignments.id, { onDelete: "cascade" }),
-    userId: integer("user_id")
+    userId: int("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    status: text("status")
+    status: varchar("status", { length: 32 })
       .$type<"in_progress" | "submitted" | "force_finished">()
       .notNull()
       .default("in_progress"),
-    startedAt: integer("started_at", { mode: "timestamp_ms" })
+    startedAt: datetime("started_at", { mode: "date", fsp: 3 })
       .notNull()
-      .default(nowMsDefault)
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
-    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
-    submittedAt: integer("submitted_at", { mode: "timestamp_ms" }),
-    score: integer("score"),
-    correctCount: integer("correct_count").notNull().default(0),
-    wrongCount: integer("wrong_count").notNull().default(0),
-    unansweredCount: integer("unanswered_count").notNull().default(0),
-    answeredCount: integer("answered_count").notNull().default(0),
-    tabSwitchCount: integer("tab_switch_count").notNull().default(0),
-    questionOrderJson: text("question_order_json", { mode: "json" })
-      .$type<number[]>()
+    expiresAt: datetime("expires_at", { mode: "date", fsp: 3 }).notNull(),
+    submittedAt: datetime("submitted_at", { mode: "date", fsp: 3 }),
+    score: int("score"),
+    correctCount: int("correct_count").notNull().default(0),
+    wrongCount: int("wrong_count").notNull().default(0),
+    unansweredCount: int("unanswered_count").notNull().default(0),
+    answeredCount: int("answered_count").notNull().default(0),
+    tabSwitchCount: int("tab_switch_count").notNull().default(0),
+    questionOrderJson: mariadbJson<number[]>("question_order_json")
       .notNull()
-      .default([])
       .$defaultFn(() => []),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
+    createdAt: datetime("created_at", { mode: "date", fsp: 3 })
       .notNull()
-      .default(nowMsDefault)
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
   },
-  (table) => [
+  (t) => [
     uniqueIndex("exam_attempts_assignment_user_idx").on(
-      table.assignmentId,
-      table.userId
+      t.assignmentId,
+      t.userId
     ),
-    index("exam_attempts_assignment_status_idx").on(
-      table.assignmentId,
-      table.status
-    ),
-    index("exam_attempts_user_status_idx").on(table.userId, table.status),
+    index("exam_attempts_assignment_status_idx").on(t.assignmentId, t.status),
+    index("exam_attempts_user_status_idx").on(t.userId, t.status),
   ]
 );
 
-export const attemptAnswers = sqliteTable(
+export const attemptAnswers = mysqlTable(
   "attempt_answers",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    attemptId: integer("attempt_id")
+    id: int("id").autoincrement().primaryKey(),
+    attemptId: int("attempt_id")
       .notNull()
       .references(() => examAttempts.id, { onDelete: "cascade" }),
-    questionId: integer("question_id")
+    questionId: int("question_id")
       .notNull()
       .references(() => questions.id, { onDelete: "cascade" }),
-    selectedKey: text("selected_key").notNull().default(""),
-    isCorrect: integer("is_correct", { mode: "boolean" })
+    selectedKey: varchar("selected_key", { length: 255 })
       .notNull()
-      .default(false),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(""),
+    isCorrect: boolean("is_correct").notNull().default(false),
+    updatedAt: datetime("updated_at", { mode: "date", fsp: 3 })
       .notNull()
-      .default(nowMsDefault)
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
   },
-  (table) => [
+  (t) => [
     uniqueIndex("attempt_answers_attempt_question_idx").on(
-      table.attemptId,
-      table.questionId
+      t.attemptId,
+      t.questionId
     ),
   ]
 );
 
-export const appSettings = sqliteTable("app_settings", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  brandName: text("brand_name").notNull().default("(Nama & Logo)"),
-  logoText: text("logo_text").notNull().default("N"),
-  logoImageUrl: text("logo_image_url").notNull().default(""),
-  updatedById: integer("updated_by_id").references(() => users.id, {
+export const appSettings = mysqlTable("app_settings", {
+  id: int("id").autoincrement().primaryKey(),
+  brandName: varchar("brand_name", { length: 120 })
+    .notNull()
+    .default("(Nama & Logo)"),
+  logoText: varchar("logo_text", { length: 16 }).notNull().default("N"),
+  logoImageUrl: mediumtext("logo_image_url")
+    .notNull()
+    .$defaultFn(() => ""),
+  updatedById: int("updated_by_id").references(() => users.id, {
     onDelete: "set null",
   }),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+  updatedAt: datetime("updated_at", { mode: "date", fsp: 3 })
     .notNull()
-    .default(nowMsDefault)
+    .default(sql`CURRENT_TIMESTAMP(3)`)
     .$defaultFn(() => new Date()),
 });
 
-export const auditLogs = sqliteTable(
+export const auditLogs = mysqlTable(
   "audit_logs",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    actorId: integer("actor_id").references(() => users.id, {
+    id: int("id").autoincrement().primaryKey(),
+    actorId: int("actor_id").references(() => users.id, {
       onDelete: "set null",
     }),
-    actorName: text("actor_name").notNull(),
-    actorUsername: text("actor_username").notNull(),
-    actorRole: text("actor_role").notNull(),
-    action: text("action").notNull(),
-    targetType: text("target_type").notNull(),
-    targetId: integer("target_id"),
+    actorName: varchar("actor_name", { length: 191 }).notNull(),
+    actorUsername: varchar("actor_username", { length: 120 }).notNull(),
+    actorRole: varchar("actor_role", { length: 32 }).notNull(),
+    action: varchar("action", { length: 64 }).notNull(),
+    targetType: varchar("target_type", { length: 32 }).notNull(),
+    targetId: int("target_id"),
     summary: text("summary").notNull(),
-    metadataJson: text("metadata_json", { mode: "json" })
-      .$type<Record<string, unknown>>()
+    metadataJson: mariadbJson<Record<string, unknown>>("metadata_json")
       .notNull()
-      .default({})
       .$defaultFn(() => ({})),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
+    createdAt: datetime("created_at", { mode: "date", fsp: 3 })
       .notNull()
-      .default(nowMsDefault)
+      .default(sql`CURRENT_TIMESTAMP(3)`)
       .$defaultFn(() => new Date()),
   },
-  (table) => [
-    index("audit_logs_created_idx").on(table.createdAt),
-    index("audit_logs_action_idx").on(table.action),
+  (t) => [
+    index("audit_logs_created_idx").on(t.createdAt),
+    index("audit_logs_action_idx").on(t.action),
   ]
 );

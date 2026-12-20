@@ -223,6 +223,7 @@ export const participantExamRouter = createTRPCRouter({
 
         await ctx.db
           .insert(examAttempts)
+          .ignore()
           .values({
             assignmentId: assignment.id,
             userId: ctx.user.id,
@@ -230,8 +231,7 @@ export const participantExamRouter = createTRPCRouter({
             startedAt: now,
             expiresAt,
             questionOrderJson: orderedIds,
-          })
-          .onConflictDoNothing();
+          });
 
         const [fetched] = await ctx.db
           .select()
@@ -365,8 +365,7 @@ export const participantExamRouter = createTRPCRouter({
           selectedKey: input.selectedKey,
           updatedAt: now,
         })
-        .onConflictDoUpdate({
-          target: [attemptAnswers.attemptId, attemptAnswers.questionId],
+        .onDuplicateKeyUpdate({
           set: {
             selectedKey: input.selectedKey,
             updatedAt: now,

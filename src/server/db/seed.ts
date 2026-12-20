@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
-import { count, eq } from "drizzle-orm";
+import { asc, count, eq, inArray, type AnyColumn } from "drizzle-orm";
+import type { MySqlTable } from "drizzle-orm/mysql-core";
 import type { AppDb } from "./index";
 import {
   appSettings,
@@ -61,6 +62,28 @@ export async function ensureDefaultAppSettings(db: AppDb): Promise<void> {
   });
 }
 
+async function insertMany<
+  TTable extends MySqlTable & { id: AnyColumn },
+>(
+  db: AppDb,
+  table: TTable,
+  values: Array<TTable["$inferInsert"]>
+): Promise<Array<TTable["$inferSelect"]>> {
+  if (values.length === 0) return [];
+  const returned = await db
+    .insert(table)
+    .values(values as never)
+    .$returningId();
+  const ids = (returned as Array<{ id: number }>).map((row) => row.id);
+  if (ids.length === 0) return [];
+  const rows = await db
+    .select()
+    .from(table as MySqlTable)
+    .where(inArray(table.id, ids))
+    .orderBy(asc(table.id));
+  return rows as Array<TTable["$inferSelect"]>;
+}
+
 export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
   const [existing] = await db.select({ value: count() }).from(users);
   if (existing && Number(existing.value) > 0) {
@@ -71,9 +94,7 @@ export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
   const adminHash = await bcrypt.hash("Admin123!", 10);
   const pesertaHash = await bcrypt.hash("Peserta123!", 10);
 
-  const insertedUsers = await db
-    .insert(users)
-    .values([
+  const insertedUsers = await insertMany(db, users, [
       {
         name: "Nama Admin",
         username: "admin",
@@ -123,14 +144,11 @@ export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
         role: "peserta",
         institution: "SMA Bina Bangsa",
       },
-    ])
-    .returning();
+    ]);
 
   const [adminUser, pesertaMain, alya, bagas, citra, dimas, eka] = insertedUsers;
 
-  const insertedClasses = await db
-    .insert(classes)
-    .values([
+  const insertedClasses = await insertMany(db, classes, [
       {
         code: "7X4-M9Q",
         name: "Olimpiade Matematika — Kelas A",
@@ -184,8 +202,7 @@ export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
         status: "selesai",
         createdById: adminUser.id,
       },
-    ])
-    .returning();
+    ]);
 
   const [classMat, classInf, classUtbk] = insertedClasses;
 
@@ -202,9 +219,7 @@ export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
     { classId: classInf.id, userId: bagas.id },
   ]);
 
-  const insertedPackages = await db
-    .insert(questionPackages)
-    .values([
+  const insertedPackages = await insertMany(db, questionPackages, [
       {
         title: "Paket Aljabar & Geometri",
         subject: "Matematika",
@@ -259,15 +274,12 @@ export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
         shuffleQuestionsDefault: true,
         createdById: adminUser.id,
       },
-    ])
-    .returning();
+    ]);
 
   const [pkgAljabar, pkgLogika, pkgPenalaran, pkgKombinatorika, pkgKombiLanjut] =
     insertedPackages;
 
-  const aljabarQuestions = await db
-    .insert(questions)
-    .values([
+  const aljabarQuestions = await insertMany(db, questions, [
       {
         packageId: pkgAljabar.id,
         orderNo: 1,
@@ -401,8 +413,7 @@ export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
         correctKey: "27",
         explanation: "x = 16, sehingga 2(16) - 5 = 32 - 5 = 27.",
       },
-    ])
-    .returning();
+    ]);
 
   await db.insert(questions).values([
     {
@@ -513,9 +524,7 @@ export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
     },
   ]);
 
-  const kombiQuestions = await db
-    .insert(questions)
-    .values([
+  const kombiQuestions = await insertMany(db, questions, [
       {
         packageId: pkgKombinatorika.id,
         orderNo: 1,
@@ -603,8 +612,7 @@ export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
         correctKey: "A",
         explanation: "Pergi: 4 × 3 = 12 cara; Pulang jalur berbeda: 2 × 3 = 6 cara; Total 12 × 6 = 72.",
       },
-    ])
-    .returning();
+    ]);
 
   await db.insert(questions).values([
     {
@@ -634,9 +642,7 @@ export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
   const threeDaysLater = new Date(now.getTime() + 72 * 60 * 60 * 1000);
   const threeDaysLaterEnd = new Date(now.getTime() + 74 * 60 * 60 * 1000);
 
-  const insertedAssignments = await db
-    .insert(classAssignments)
-    .values([
+  const insertedAssignments = await insertMany(db, classAssignments, [
       {
         classId: classMat.id,
         packageId: pkgAljabar.id,
@@ -685,16 +691,13 @@ export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
         shuffleOptions: true,
         showScoreImmediately: false,
       },
-    ])
-    .returning();
+    ]);
 
   const [assignAljabar, assignKombi] = insertedAssignments;
 
   // Seed active & completed attempts for realistic Admin Dashboard, Pantau Sesi, Hasil & Riwayat Nilai
   const activeExpiresAt = new Date(now.getTime() + 45 * 60 * 1000);
-  const insertedLiveAttempts = await db
-    .insert(examAttempts)
-    .values([
+  const insertedLiveAttempts = await insertMany(db, examAttempts, [
       {
         assignmentId: assignAljabar.id,
         userId: alya.id,
@@ -727,8 +730,7 @@ export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
         answeredCount: 4,
         questionOrderJson: aljabarQuestions.map((q) => q.id),
       },
-    ])
-    .returning();
+    ]);
 
   // Answers for Bagas on Aljabar
   const bagasAttempt = insertedLiveAttempts[1];
@@ -746,9 +748,7 @@ export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
   );
 
   // Completed attempts for Latihan Kombinatorika (including Nama Peserta so Riwayat Nilai works immediately!)
-  const kombiAttempts = await db
-    .insert(examAttempts)
-    .values([
+  const kombiAttempts = await insertMany(db, examAttempts, [
       {
         assignmentId: assignKombi.id,
         userId: pesertaMain.id,
@@ -805,8 +805,7 @@ export async function seedDatabase(db: AppDb): Promise<{ seeded: boolean }> {
         answeredCount: 5,
         questionOrderJson: kombiQuestions.map((q) => q.id),
       },
-    ])
-    .returning();
+    ]);
 
   for (const [attIdx, att] of kombiAttempts.entries()) {
     await db.insert(attemptAnswers).values(

@@ -36,7 +36,7 @@ export const adminBankRouter = createTRPCRouter({
   createPackage: adminProcedure
     .input(createPackageSchema)
     .mutation(async ({ ctx, input }) => {
-      const [created] = await ctx.db
+      const [inserted] = await ctx.db
         .insert(questionPackages)
         .values({
           title: input.title.trim(),
@@ -48,7 +48,13 @@ export const adminBankRouter = createTRPCRouter({
           shuffleQuestionsDefault: input.shuffleQuestionsDefault,
           createdById: ctx.user.id,
         })
-        .returning();
+        .$returningId();
+
+      const [created] = await ctx.db
+        .select()
+        .from(questionPackages)
+        .where(eq(questionPackages.id, inserted.id))
+        .limit(1);
 
       return created;
     }),
@@ -115,7 +121,7 @@ export const adminBankRouter = createTRPCRouter({
             ? []
             : input.options;
 
-      const [created] = await ctx.db
+      const [inserted] = await ctx.db
         .insert(questions)
         .values({
           packageId: input.packageId,
@@ -128,7 +134,13 @@ export const adminBankRouter = createTRPCRouter({
           correctKey: input.correctKey.trim(),
           explanation: input.explanation?.trim() ?? "",
         })
-        .returning();
+        .$returningId();
+
+      const [created] = await ctx.db
+        .select()
+        .from(questions)
+        .where(eq(questions.id, inserted.id))
+        .limit(1);
 
       await invalidatePackageQuestionsCache(input.packageId);
       return created;
@@ -163,11 +175,16 @@ export const adminBankRouter = createTRPCRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const [updated] = await ctx.db
+      await ctx.db
         .update(questionPackages)
         .set({ status: input.status, updatedAt: new Date() })
+        .where(eq(questionPackages.id, input.packageId));
+
+      const [updated] = await ctx.db
+        .select()
+        .from(questionPackages)
         .where(eq(questionPackages.id, input.packageId))
-        .returning();
+        .limit(1);
       return updated;
     }),
 });

@@ -37,21 +37,26 @@ export const profileRouter = createTRPCRouter({
         });
       }
 
-      const [updated] = await ctx.db
+      await ctx.db
         .update(users)
         .set({
           name: input.name.trim(),
           username,
           updatedAt: new Date(),
         })
-        .where(eq(users.id, ctx.user.id))
-        .returning({
+        .where(eq(users.id, ctx.user.id));
+
+      const [updated] = await ctx.db
+        .select({
           id: users.id,
           name: users.name,
           username: users.username,
           role: users.role,
           institution: users.institution,
-        });
+        })
+        .from(users)
+        .where(eq(users.id, ctx.user.id))
+        .limit(1);
 
       return updated;
     }),
@@ -73,7 +78,7 @@ export const profileRouter = createTRPCRouter({
         });
       }
 
-      const [updated] = await ctx.db
+      await ctx.db
         .update(users)
         .set({
           name: input.name.trim(),
@@ -81,14 +86,19 @@ export const profileRouter = createTRPCRouter({
           institution: input.institution.trim(),
           updatedAt: new Date(),
         })
-        .where(eq(users.id, ctx.user.id))
-        .returning({
+        .where(eq(users.id, ctx.user.id));
+
+      const [updated] = await ctx.db
+        .select({
           id: users.id,
           name: users.name,
           username: users.username,
           role: users.role,
           institution: users.institution,
-        });
+        })
+        .from(users)
+        .where(eq(users.id, ctx.user.id))
+        .limit(1);
 
       return updated;
     }),

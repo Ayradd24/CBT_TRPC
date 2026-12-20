@@ -1,5 +1,11 @@
 import { ensureDbReady } from "./bootstrap";
 
+try {
+  process.loadEnvFile?.(".env.local");
+} catch {
+  // ignore if .env.local does not exist
+}
+
 async function main() {
   await ensureDbReady();
   console.log("Database schema & seed verified cleanly.");

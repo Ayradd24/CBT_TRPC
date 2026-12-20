@@ -85,8 +85,7 @@ export async function finalizeExamAttempt(
             selectedKey: ans.selectedKey,
             updatedAt: now,
           })
-          .onConflictDoUpdate({
-            target: [attemptAnswers.attemptId, attemptAnswers.questionId],
+          .onDuplicateKeyUpdate({
             set: {
               selectedKey: ans.selectedKey,
               updatedAt: now,
@@ -176,7 +175,7 @@ export async function finalizeExamAttempt(
         ? Math.round((earnedPointsX10 / totalPointsX10) * 100)
         : 0;
 
-    const [updated] = await tx
+    await tx
       .update(examAttempts)
       .set({
         status: targetStatus,
@@ -187,8 +186,13 @@ export async function finalizeExamAttempt(
         unansweredCount,
         answeredCount,
       })
+      .where(eq(examAttempts.id, attemptId));
+
+    const [updated] = await tx
+      .select()
+      .from(examAttempts)
       .where(eq(examAttempts.id, attemptId))
-      .returning();
+      .limit(1);
 
     return updated;
   });
